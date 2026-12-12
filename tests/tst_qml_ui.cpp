@@ -69,7 +69,10 @@ private slots:
             {QStringLiteral("broadcastAddress"), QStringLiteral("127.0.0.1")},
             {QStringLiteral("wolPort"), static_cast<int>(wolListener.localPort())},
             {QStringLiteral("probePort"), static_cast<int>(liveServer.serverPort())},
-            {QStringLiteral("category"), QStringLiteral("desktop")}
+            {QStringLiteral("category"), QStringLiteral("desktop")},
+            {QStringLiteral("sshEnabled"), true},
+            {QStringLiteral("targetOs"), QStringLiteral("linux")},
+            {QStringLiteral("sshUser"), QStringLiteral("studio")}
         });
         QVERIFY(saved.value(QStringLiteral("ok")).toBool());
         const QString devId = saved.value(QStringLiteral("deviceId")).toString();

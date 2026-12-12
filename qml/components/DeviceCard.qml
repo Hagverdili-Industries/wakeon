@@ -16,6 +16,10 @@ Rectangle {
     required property string category
     required property string notes
     required property bool favorite
+    required property bool sshEnabled
+    required property string targetOs
+    required property string sshUser
+    required property int sshPort
     required property int status
     required property string statusText
     required property bool isOnline
@@ -25,6 +29,8 @@ Rectangle {
     required property string statusDetail
 
     signal wakeClicked(string id)
+    signal powerActionRequested(string id, string deviceName, string actionType)
+    signal configureSshRequested(string id)
     signal refreshClicked(string id)
     signal editClicked(string id)
     signal deleteClicked(string id, string deviceName)
@@ -116,7 +122,7 @@ Rectangle {
                 Item { Layout.fillWidth: true }
             }
 
-            // Bottom row: Host/IP chip, MAC chip, Port, Last Seen
+            // Bottom row: Host/IP chip, MAC chip, Port/SSH, Last Seen
             Flow {
                 Layout.fillWidth: true
                 spacing: 8
@@ -204,13 +210,16 @@ Rectangle {
                     ToolTip.text: "Click to copy MAC address"
                 }
 
-                // Last seen / notes info text
+                // Last seen / SSH / notes info text
                 Text {
                     height: 24
                     verticalAlignment: Text.AlignVCenter
                     text: {
                         let parts = []
-                        parts.push("UDP :" + card.wolPort)
+                        parts.push("WoL :" + card.wolPort)
+                        if (card.sshEnabled) {
+                            parts.push("SSH " + card.sshUser + "@:" + card.sshPort)
+                        }
                         if (card.isOnline) {
                             parts.push("Active now")
                         } else if (card.lastSeenText !== "Never") {
@@ -233,29 +242,48 @@ Rectangle {
             Layout.alignment: Qt.AlignVCenter
             spacing: 8
 
-            // Primary Wake-on-LAN Power Button
+            // Primary Action Button:
+            // - When Offline / Unknown / Waking -> "Turn On" (sends WoL Magic Packet)
+            // - When Online -> "Power ▾" menu (Power Off, Sleep, Reboot, or Send WoL)
+            // - When Stopping (status === 5) -> "Stopping…" indicator
             Button {
-                id: wakeBtn
+                id: primaryPowerBtn
                 objectName: "wakeButton_" + card.name
                 implicitHeight: 38
-                implicitWidth: 112
+                implicitWidth: 118
                 hoverEnabled: true
+                enabled: card.status !== 5
 
-                onClicked: card.wakeClicked(card.deviceId)
+                onClicked: {
+                    if (card.isOnline) {
+                        powerMenu.open()
+                    } else {
+                        card.wakeClicked(card.deviceId)
+                    }
+                }
 
                 background: Rectangle {
                     radius: Theme.radiusSm
                     color: {
-                        if (card.isOnline) {
-                            return wakeBtn.hovered ? Theme.bgSurfaceHover : Theme.bgChip
+                        if (card.status === 5) {
+                            return Theme.offlineSoft
                         }
-                        if (wakeBtn.down) {
+                        if (card.isOnline) {
+                            return primaryPowerBtn.hovered ? Theme.offlineSoft : Theme.bgChip
+                        }
+                        if (primaryPowerBtn.down) {
                             return Qt.darker(Theme.online, 1.15)
                         }
-                        return wakeBtn.hovered ? Qt.lighter(Theme.online, 1.1) : Theme.online
+                        return primaryPowerBtn.hovered ? Qt.lighter(Theme.online, 1.1) : Theme.online
                     }
-                    border.width: card.isOnline ? 1 : 0
-                    border.color: Theme.borderStrong
+                    border.width: (card.isOnline || card.status === 5) ? 1 : 0
+                    border.color: {
+                        if (card.status === 5) return Qt.alpha(Theme.offline, 0.45)
+                        if (card.isOnline) {
+                            return primaryPowerBtn.hovered ? Qt.alpha(Theme.offline, 0.55) : Theme.borderStrong
+                        }
+                        return "transparent"
+                    }
 
                     Behavior on color { ColorAnimation { duration: 120 } }
                 }
@@ -269,7 +297,11 @@ Rectangle {
                         id: pwrCanvas
                         Layout.preferredWidth: 15
                         Layout.preferredHeight: 15
-                        property color strokeCol: card.isOnline ? Theme.textPrimary : Theme.textOnAccent
+                        property color strokeCol: {
+                            if (card.status === 5) return Theme.offline
+                            if (card.isOnline) return primaryPowerBtn.hovered ? Theme.offline : Theme.textPrimary
+                            return Theme.textOnAccent
+                        }
                         onStrokeColChanged: requestPaint()
                         onPaint: {
                             const ctx = getContext("2d")
@@ -288,17 +320,167 @@ Rectangle {
                     }
 
                     Text {
-                        text: card.status === 3 ? "Wake Again"
-                                                : (card.isOnline ? "Send WoL" : "Turn On")
-                        color: card.isOnline ? Theme.textPrimary : Theme.textOnAccent
+                        text: {
+                            if (card.status === 5) return "Stopping…"
+                            if (card.status === 3) return "Wake Again"
+                            if (card.isOnline) return "Power ▾"
+                            return "Turn On"
+                        }
+                        color: {
+                            if (card.status === 5) return Theme.offline
+                            if (card.isOnline) return primaryPowerBtn.hovered ? Theme.offline : Theme.textPrimary
+                            return Theme.textOnAccent
+                        }
                         font.pixelSize: 13
                         font.weight: Font.DemiBold
                     }
                 }
 
-                ToolTip.visible: hovered
+                ToolTip.visible: hovered && !powerMenu.visible
                 ToolTip.delay: 450
-                ToolTip.text: "Broadcast Wake-on-LAN Magic Packet to " + card.macAddress
+                ToolTip.text: card.isOnline
+                              ? (card.sshEnabled
+                                 ? "Power Off, Sleep, or Reboot via SSH"
+                                 : "Power options (set up SSH for remote Power Off)")
+                              : ("Broadcast Wake-on-LAN Magic Packet to " + card.macAddress)
+
+                // Dropdown Power Menu when device is Online
+                Popup {
+                    id: powerMenu
+                    y: primaryPowerBtn.height + 6
+                    x: primaryPowerBtn.width - width
+                    width: 215
+                    padding: 6
+                    closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+
+                    background: Rectangle {
+                        radius: Theme.radiusMd
+                        color: Theme.bgSurface
+                        border.width: 1
+                        border.color: Theme.borderStrong
+                    }
+
+                    contentItem: ColumnLayout {
+                        spacing: 2
+
+                        Repeater {
+                            model: [
+                                {
+                                    action: "poweroff",
+                                    icon: "⏻",
+                                    title: card.sshEnabled ? "Power Off" : "Power Off (Set up SSH…)",
+                                    tint: Theme.danger
+                                },
+                                {
+                                    action: "sleep",
+                                    icon: "☾",
+                                    title: card.sshEnabled ? "Sleep / Suspend" : "Sleep (Set up SSH…)",
+                                    tint: Theme.accent
+                                },
+                                {
+                                    action: "reboot",
+                                    icon: "↻",
+                                    title: card.sshEnabled ? "Reboot" : "Reboot (Set up SSH…)",
+                                    tint: Theme.waking
+                                }
+                            ]
+
+                            delegate: Rectangle {
+                                required property var modelData
+                                Layout.fillWidth: true
+                                implicitHeight: 34
+                                radius: 7
+                                color: itemArea.containsMouse ? Theme.bgSurfaceHover : "transparent"
+
+                                RowLayout {
+                                    anchors.fill: parent
+                                    anchors.leftMargin: 10
+                                    anchors.rightMargin: 10
+                                    spacing: 9
+
+                                    Text {
+                                        text: modelData.icon
+                                        color: modelData.tint
+                                        font.pixelSize: 14
+                                        font.weight: Font.Bold
+                                        Layout.preferredWidth: 16
+                                        horizontalAlignment: Text.AlignHCenter
+                                    }
+                                    Text {
+                                        text: modelData.title
+                                        color: Theme.textPrimary
+                                        font.pixelSize: 13
+                                        font.weight: Font.Medium
+                                        Layout.fillWidth: true
+                                    }
+                                }
+
+                                MouseArea {
+                                    id: itemArea
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: {
+                                        powerMenu.close()
+                                        if (card.sshEnabled) {
+                                            card.powerActionRequested(card.deviceId, card.name, modelData.action)
+                                        } else {
+                                            card.configureSshRequested(card.deviceId)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        Rectangle {
+                            Layout.fillWidth: true
+                            Layout.topMargin: 3
+                            Layout.bottomMargin: 3
+                            height: 1
+                            color: Theme.borderSubtle
+                        }
+
+                        // Re-send WoL Packet option
+                        Rectangle {
+                            Layout.fillWidth: true
+                            implicitHeight: 32
+                            radius: 7
+                            color: resendArea.containsMouse ? Theme.bgSurfaceHover : "transparent"
+
+                            RowLayout {
+                                anchors.fill: parent
+                                anchors.leftMargin: 10
+                                anchors.rightMargin: 10
+                                spacing: 9
+
+                                Text {
+                                    text: "⚡"
+                                    color: Theme.online
+                                    font.pixelSize: 13
+                                    Layout.preferredWidth: 16
+                                    horizontalAlignment: Text.AlignHCenter
+                                }
+                                Text {
+                                    text: "Re-send WoL Packet"
+                                    color: Theme.textSecondary
+                                    font.pixelSize: 12
+                                    Layout.fillWidth: true
+                                }
+                            }
+
+                            MouseArea {
+                                id: resendArea
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: {
+                                    powerMenu.close()
+                                    card.wakeClicked(card.deviceId)
+                                }
+                            }
+                        }
+                    }
+                }
             }
 
             // Refresh single device status button

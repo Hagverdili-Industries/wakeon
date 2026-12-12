@@ -4,6 +4,7 @@
 #include "DeviceListModel.h"
 #include "DeviceStorage.h"
 #include "HostProber.h"
+#include "RemotePowerManager.h"
 #include "WolSender.h"
 
 #include <QDateTime>
@@ -40,6 +41,7 @@ public:
 
     DeviceFilterModel *devicesModel();
     DeviceListModel *sourceModel();
+    RemotePowerManager *powerManager();
 
     int totalCount() const;
     int onlineCount() const;
@@ -78,6 +80,12 @@ public:
     Q_INVOKABLE bool wakeDevice(const QString &deviceId);
     Q_INVOKABLE int wakeAllOffline();
 
+    // Remote Power Actions ("poweroff", "sleep", "reboot")
+    Q_INVOKABLE bool triggerPowerAction(const QString &deviceId, const QString &actionType);
+    Q_INVOKABLE void testSshConnection(const QVariantMap &fields);
+    Q_INVOKABLE QString defaultPowerCommand(const QString &actionType, const QString &targetOs) const;
+    Q_INVOKABLE QString urlToLocalPath(const QUrl &url) const;
+
     Q_INVOKABLE void refreshDevice(const QString &deviceId);
     Q_INVOKABLE void refreshAll();
 
@@ -95,27 +103,43 @@ signals:
     void filterChanged();
     void settingsChanged();
     void toastRequested(const QString &message, const QString &kind);
+    void sshTestFinished(bool success, const QString &message);
 
 private:
+    struct StoppingWatch {
+        QDateTime deadlineUtc;
+        bool isReboot = false;
+    };
+
+    static PowerAction parsePowerAction(const QString &actionType);
+
     void onProbeFinished(const QString &deviceId,
                          bool online,
                          int latencyMs,
                          const QString &detail);
+    void onPowerActionFinished(const QString &deviceId,
+                               PowerAction action,
+                               bool success,
+                               const QString &message);
     void persistDevices();
     void updateAutoRefreshTimer();
-    void onWakingPollTick();
+    void ensureTransitionPollActive();
+    void onTransitionPollTick();
 
     DeviceStorage m_storage;
     DeviceListModel m_listModel;
     DeviceFilterModel m_filterModel;
     WolSender m_wolSender;
     HostProber m_prober;
+    RemotePowerManager m_powerManager;
     QSettings m_settings;
 
     QTimer m_periodicRefreshTimer;
-    QTimer m_wakingPollTimer;
+    QTimer m_transitionPollTimer;
     // Maps deviceId -> deadline UTC timestamp while waiting for a newly woken machine to boot
     QHash<QString, QDateTime> m_wakingDeadlines;
+    // Maps deviceId -> watch metadata while waiting for a machine to power off / sleep / reboot
+    QHash<QString, StoppingWatch> m_stoppingWatches;
 
     bool m_darkMode = true;
     bool m_autoRefreshEnabled = true;

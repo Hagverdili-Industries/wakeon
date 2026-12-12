@@ -6,17 +6,18 @@ Rectangle {
     id: root
 
     // Matches WakeOn::DeviceStatus enum:
-    // 0 = Unknown, 1 = Checking, 2 = Online, 3 = Waking, 4 = Offline
+    // 0 = Unknown, 1 = Checking, 2 = Online, 3 = Waking, 4 = Offline, 5 = ShuttingDown
     required property int status
     required property string statusText
     property int latencyMs: -1
 
-    readonly property bool isAnimated: status === 1 || status === 3
+    readonly property bool isAnimated: status === 1 || status === 3 || status === 5
 
     readonly property color fgColor: {
         switch (status) {
         case 2: return Theme.online
         case 3: return Theme.waking
+        case 5: return Theme.offline
         case 1: return Theme.checking
         case 4: return Theme.offline
         default: return Theme.textMuted
@@ -27,6 +28,7 @@ Rectangle {
         switch (status) {
         case 2: return Theme.onlineSoft
         case 3: return Theme.wakingSoft
+        case 5: return Theme.offlineSoft
         case 1: return Theme.checkingSoft
         case 4: return Theme.offlineSoft
         default: return Theme.bgChip
@@ -49,7 +51,7 @@ Rectangle {
             Layout.preferredWidth: 10
             Layout.preferredHeight: 10
 
-            // Outer pulse halo when Online, Checking, or Waking
+            // Outer pulse halo when Online, Checking, Waking, or ShuttingDown
             Rectangle {
                 id: halo
                 anchors.centerIn: parent
@@ -85,6 +87,7 @@ Rectangle {
 
         Text {
             text: {
+                if (root.status === 5) return "Stopping…"
                 if (root.status === 3) return "Waking…"
                 if (root.status === 1) return "Checking…"
                 if (root.status === 2 && root.latencyMs > 0)

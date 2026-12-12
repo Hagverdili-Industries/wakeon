@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Dialogs
 import QtQuick.Layouts
 import WakeOn
 
@@ -9,21 +10,58 @@ Dialog {
     property var controller: null
     property string editingDeviceId: ""
     property bool showAdvanced: false
+    property bool showCustomPowerCommands: false
     property bool showArpDrawer: false
     property var arpNeighbors: []
     property string errorMessage: ""
 
-    readonly property bool isEditMode: editingDeviceId.length > 0
-
     // Form state properties
     property string selectedCategory: "desktop"
     property bool pinFavorite: false
+    property bool sshEnabledState: false
+    property string selectedTargetOs: "linux"
+
+    // Live SSH test feedback inside dialog
+    property bool testingSsh: false
+    property bool sshTestSuccess: false
+    property string sshTestMessage: ""
+
+    readonly property bool isEditMode: editingDeviceId.length > 0
 
     modal: true
     anchors.centerIn: Overlay.overlay
-    width: Math.min(540, (parent ? parent.width : 800) - 36)
+    width: Math.min(560, (parent ? parent.width : 800) - 36)
     padding: 0
     closePolicy: Popup.CloseOnEscape
+
+    Connections {
+        target: dlg.controller
+        enabled: dlg.visible
+        function onSshTestFinished(success, message) {
+            dlg.testingSsh = false
+            dlg.sshTestSuccess = success
+            dlg.sshTestMessage = message
+        }
+    }
+
+    FileDialog {
+        id: sshKeyFileDialog
+        title: "Select SSH Private Key"
+        fileMode: FileDialog.OpenFile
+        nameFilters: ["All files (*)"]
+        onAccepted: {
+            if (dlg.controller) {
+                sshKeyInput.text = dlg.controller.urlToLocalPath(selectedFile)
+            }
+        }
+    }
+
+    function resetTransientMessages() {
+        errorMessage = ""
+        testingSsh = false
+        sshTestSuccess = false
+        sshTestMessage = ""
+    }
 
     function openForCreate() {
         editingDeviceId = ""
@@ -37,9 +75,20 @@ Dialog {
         notesInput.text = ""
         selectedCategory = "desktop"
         pinFavorite = false
+
+        sshEnabledState = false
+        selectedTargetOs = "linux"
+        sshUserInput.text = ""
+        sshPortInput.text = "22"
+        sshKeyInput.text = ""
+        customShutdownInput.text = ""
+        customSleepInput.text = ""
+        customRebootInput.text = ""
+        showCustomPowerCommands = false
+
         showAdvanced = false
         showArpDrawer = false
-        errorMessage = ""
+        resetTransientMessages()
         open()
         nameInput.forceActiveFocus()
     }
@@ -56,14 +105,46 @@ Dialog {
         notesInput.text = deviceMap.notes || ""
         selectedCategory = deviceMap.category || "desktop"
         pinFavorite = Boolean(deviceMap.favorite)
+
+        sshEnabledState = Boolean(deviceMap.sshEnabled)
+        selectedTargetOs = deviceMap.targetOs || "linux"
+        sshUserInput.text = deviceMap.sshUser || ""
+        sshPortInput.text = (deviceMap.sshPort !== undefined ? deviceMap.sshPort : 22).toString()
+        sshKeyInput.text = deviceMap.sshKeyPath || ""
+        customShutdownInput.text = deviceMap.customShutdownCommand || ""
+        customSleepInput.text = deviceMap.customSleepCommand || ""
+        customRebootInput.text = deviceMap.customRebootCommand || ""
+        showCustomPowerCommands = (customShutdownInput.text.length > 0
+                                   || customSleepInput.text.length > 0
+                                   || customRebootInput.text.length > 0)
+
         showAdvanced = (broadcastInput.text !== "255.255.255.255"
                         || wolPortInput.text !== "9"
                         || probePortInput.text !== "0"
                         || secureOnInput.text.length > 0)
         showArpDrawer = false
-        errorMessage = ""
+        resetTransientMessages()
         open()
         nameInput.forceActiveFocus()
+    }
+
+    function openForConfigureSsh(deviceMap) {
+        openForEdit(deviceMap)
+        sshEnabledState = true
+        sshUserInput.forceActiveFocus()
+    }
+
+    function runSshTest() {
+        if (!controller)
+            return
+        testingSsh = true
+        sshTestMessage = ""
+        controller.testSshConnection({
+            host: hostInput.text,
+            sshPort: parseInt(sshPortInput.text || "22", 10),
+            sshUser: sshUserInput.text,
+            sshKeyPath: sshKeyInput.text
+        })
     }
 
     function submitForm() {
@@ -81,7 +162,15 @@ Dialog {
             secureOnPassword: secureOnInput.text,
             category: selectedCategory,
             notes: notesInput.text,
-            favorite: pinFavorite
+            favorite: pinFavorite,
+            sshEnabled: sshEnabledState,
+            targetOs: selectedTargetOs,
+            sshUser: sshUserInput.text,
+            sshPort: parseInt(sshPortInput.text || "22", 10),
+            sshKeyPath: sshKeyInput.text,
+            customShutdownCommand: customShutdownInput.text,
+            customSleepCommand: customSleepInput.text,
+            customRebootCommand: customRebootInput.text
         })
 
         if (res.ok) {
@@ -125,7 +214,7 @@ Dialog {
                         font.weight: Font.Bold
                     }
                     Text {
-                        text: "Configure MAC address for Wake-on-LAN and IP/host for status checks"
+                        text: "Configure Wake-on-LAN, online status checks, and optional SSH power control"
                         color: Theme.textSecondary
                         font.pixelSize: 12
                     }
@@ -176,7 +265,7 @@ Dialog {
         // Scrollable Body
         ScrollView {
             Layout.fillWidth: true
-            Layout.maximumHeight: 470
+            Layout.maximumHeight: 500
             clip: true
             ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
 
@@ -467,7 +556,12 @@ Dialog {
                             font.family: Theme.monoFont
                             font.pixelSize: 13
                             selectByMouse: true
-                            onAccepted: dlg.submitForm()
+                            onAccepted: {
+                                if (!dlg.sshEnabledState)
+                                    dlg.submitForm()
+                                else
+                                    sshUserInput.forceActiveFocus()
+                            }
 
                             background: Rectangle {
                                 radius: Theme.radiusSm
@@ -536,7 +630,348 @@ Dialog {
                     }
                 }
 
-                // Collapsible Advanced Toggle
+                // =========================================================================
+                // Remote Power Control (SSH: Power Off, Sleep, Reboot)
+                // =========================================================================
+                Rectangle {
+                    Layout.fillWidth: true
+                    Layout.leftMargin: 24
+                    Layout.rightMargin: 24
+                    implicitHeight: sshCol.implicitHeight + 24
+                    radius: Theme.radiusMd
+                    color: Theme.bgSurfaceElevated
+                    border.width: 1
+                    border.color: dlg.sshEnabledState ? Qt.alpha(Theme.accent, 0.45) : Theme.borderSubtle
+
+                    ColumnLayout {
+                        id: sshCol
+                        anchors.fill: parent
+                        anchors.margins: 12
+                        spacing: 10
+
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 10
+
+                            ColumnLayout {
+                                Layout.fillWidth: true
+                                spacing: 2
+                                Text {
+                                    text: "Remote Power Off / Sleep / Reboot (SSH)"
+                                    color: Theme.textPrimary
+                                    font.pixelSize: 13
+                                    font.weight: Font.DemiBold
+                                }
+                                Text {
+                                    text: "Control power when Online using SSH key authentication"
+                                    color: Theme.textMuted
+                                    font.pixelSize: 11
+                                }
+                            }
+
+                            Switch {
+                                id: sshSwitch
+                                objectName: "sshEnableSwitch"
+                                checked: dlg.sshEnabledState
+                                onToggled: dlg.sshEnabledState = checked
+                            }
+                        }
+
+                        ColumnLayout {
+                            visible: dlg.sshEnabledState
+                            Layout.fillWidth: true
+                            spacing: 10
+
+                            // Target OS Pills (Linux vs Windows 10/11 OpenSSH)
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: 8
+
+                                Text {
+                                    text: "Target OS:"
+                                    color: Theme.textSecondary
+                                    font.pixelSize: 12
+                                    font.weight: Font.Medium
+                                }
+
+                                Repeater {
+                                    model: [
+                                        { key: "linux",   label: "Linux / macOS" },
+                                        { key: "windows", label: "Windows 10 / 11" }
+                                    ]
+
+                                    delegate: Rectangle {
+                                        required property var modelData
+                                        readonly property bool activeOs: dlg.selectedTargetOs === modelData.key
+                                        Layout.fillWidth: true
+                                        implicitHeight: 30
+                                        radius: Theme.radiusSm
+                                        color: activeOs ? Theme.accentSoft : Theme.bgInput
+                                        border.width: 1
+                                        border.color: activeOs ? Theme.accent : Theme.borderSubtle
+
+                                        Text {
+                                            anchors.centerIn: parent
+                                            text: modelData.label
+                                            color: parent.activeOs ? Theme.accent : Theme.textSecondary
+                                            font.pixelSize: 12
+                                            font.weight: parent.activeOs ? Font.DemiBold : Font.Normal
+                                        }
+
+                                        MouseArea {
+                                            anchors.fill: parent
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: dlg.selectedTargetOs = modelData.key
+                                        }
+                                    }
+                                }
+                            }
+
+                            // SSH Username + SSH Port
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: 10
+
+                                ColumnLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 4
+                                    Text {
+                                        text: "SSH Username *"
+                                        color: Theme.textSecondary
+                                        font.pixelSize: 11
+                                        font.weight: Font.DemiBold
+                                    }
+                                    TextField {
+                                        id: sshUserInput
+                                        objectName: "sshUserInput"
+                                        Layout.fillWidth: true
+                                        implicitHeight: 34
+                                        placeholderText: "e.g. ubuntu or administrator"
+                                        placeholderTextColor: Theme.textMuted
+                                        color: Theme.textPrimary
+                                        font.family: Theme.monoFont
+                                        font.pixelSize: 12
+                                        selectByMouse: true
+                                        background: Rectangle {
+                                            radius: Theme.radiusSm
+                                            color: Theme.bgInput
+                                            border.width: 1
+                                            border.color: sshUserInput.activeFocus ? Theme.borderFocus : Theme.borderSubtle
+                                        }
+                                    }
+                                }
+
+                                ColumnLayout {
+                                    Layout.preferredWidth: 100
+                                    spacing: 4
+                                    Text {
+                                        text: "SSH Port"
+                                        color: Theme.textSecondary
+                                        font.pixelSize: 11
+                                        font.weight: Font.DemiBold
+                                    }
+                                    TextField {
+                                        id: sshPortInput
+                                        Layout.fillWidth: true
+                                        implicitHeight: 34
+                                        placeholderText: "22"
+                                        placeholderTextColor: Theme.textMuted
+                                        color: Theme.textPrimary
+                                        font.family: Theme.monoFont
+                                        font.pixelSize: 12
+                                        validator: IntValidator { bottom: 1; top: 65535 }
+                                        selectByMouse: true
+                                        background: Rectangle {
+                                            radius: Theme.radiusSm
+                                            color: Theme.bgInput
+                                            border.width: 1
+                                            border.color: sshPortInput.activeFocus ? Theme.borderFocus : Theme.borderSubtle
+                                        }
+                                    }
+                                }
+                            }
+
+                            // SSH Key Path + Browse + Test SSH Button
+                            ColumnLayout {
+                                Layout.fillWidth: true
+                                spacing: 4
+
+                                Text {
+                                    text: "SSH Private Key (optional — leave blank for default ~/.ssh key or ssh-agent)"
+                                    color: Theme.textSecondary
+                                    font.pixelSize: 11
+                                    font.weight: Font.DemiBold
+                                }
+
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 8
+
+                                    TextField {
+                                        id: sshKeyInput
+                                        Layout.fillWidth: true
+                                        implicitHeight: 34
+                                        placeholderText: "~/.ssh/id_ed25519 (or automatic)"
+                                        placeholderTextColor: Theme.textMuted
+                                        color: Theme.textPrimary
+                                        font.family: Theme.monoFont
+                                        font.pixelSize: 12
+                                        selectByMouse: true
+                                        background: Rectangle {
+                                            radius: Theme.radiusSm
+                                            color: Theme.bgInput
+                                            border.width: 1
+                                            border.color: sshKeyInput.activeFocus ? Theme.borderFocus : Theme.borderSubtle
+                                        }
+                                    }
+
+                                    Button {
+                                        id: browseKeyBtn
+                                        implicitHeight: 34
+                                        implicitWidth: 74
+                                        hoverEnabled: true
+                                        onClicked: sshKeyFileDialog.open()
+
+                                        background: Rectangle {
+                                            radius: Theme.radiusSm
+                                            color: browseKeyBtn.hovered ? Theme.bgSurfaceHover : Theme.bgChip
+                                            border.width: 1
+                                            border.color: Theme.borderSubtle
+                                        }
+                                        contentItem: Text {
+                                            text: "Browse…"
+                                            color: Theme.textPrimary
+                                            font.pixelSize: 12
+                                            horizontalAlignment: Text.AlignHCenter
+                                            verticalAlignment: Text.AlignVCenter
+                                        }
+                                    }
+
+                                    Button {
+                                        id: testSshBtn
+                                        implicitHeight: 34
+                                        implicitWidth: 88
+                                        enabled: !dlg.testingSsh
+                                        hoverEnabled: true
+                                        onClicked: dlg.runSshTest()
+
+                                        background: Rectangle {
+                                            radius: Theme.radiusSm
+                                            color: testSshBtn.hovered ? Theme.accentSoft : Theme.bgChip
+                                            border.width: 1
+                                            border.color: Theme.accent
+                                        }
+                                        contentItem: Text {
+                                            text: dlg.testingSsh ? "Testing…" : "Test SSH"
+                                            color: Theme.accent
+                                            font.pixelSize: 12
+                                            font.weight: Font.DemiBold
+                                            horizontalAlignment: Text.AlignHCenter
+                                            verticalAlignment: Text.AlignVCenter
+                                        }
+                                    }
+                                }
+                            }
+
+                            // Inline SSH Test Result Banner
+                            Rectangle {
+                                visible: dlg.sshTestMessage.length > 0
+                                Layout.fillWidth: true
+                                implicitHeight: sshTestText.implicitHeight + 14
+                                radius: Theme.radiusSm
+                                color: dlg.sshTestSuccess ? Theme.onlineSoft : Theme.wakingSoft
+                                border.width: 1
+                                border.color: Qt.alpha(dlg.sshTestSuccess ? Theme.online : Theme.waking, 0.45)
+
+                                Text {
+                                    id: sshTestText
+                                    anchors.fill: parent
+                                    anchors.margins: 7
+                                    text: (dlg.sshTestSuccess ? "✓ " : "⚠ ") + dlg.sshTestMessage
+                                    color: dlg.sshTestSuccess ? Theme.online : Theme.waking
+                                    font.pixelSize: 11
+                                    wrapMode: Text.WordWrap
+                                }
+                            }
+
+                            // Optional Custom Power Command Overrides
+                            Text {
+                                text: (dlg.showCustomPowerCommands ? "▾ " : "▸ ") + "Custom Power Commands (Optional)"
+                                color: Theme.accent
+                                font.pixelSize: 11
+                                font.weight: Font.DemiBold
+
+                                MouseArea {
+                                    anchors.fill: parent
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: dlg.showCustomPowerCommands = !dlg.showCustomPowerCommands
+                                }
+                            }
+
+                            ColumnLayout {
+                                visible: dlg.showCustomPowerCommands
+                                Layout.fillWidth: true
+                                spacing: 6
+
+                                TextField {
+                                    id: customShutdownInput
+                                    Layout.fillWidth: true
+                                    implicitHeight: 32
+                                    placeholderText: "Power Off: " + (dlg.controller ? dlg.controller.defaultPowerCommand("poweroff", dlg.selectedTargetOs) : "")
+                                    placeholderTextColor: Theme.textMuted
+                                    color: Theme.textPrimary
+                                    font.family: Theme.monoFont
+                                    font.pixelSize: 11
+                                    selectByMouse: true
+                                    background: Rectangle {
+                                        radius: Theme.radiusSm
+                                        color: Theme.bgInput
+                                        border.width: 1
+                                        border.color: customShutdownInput.activeFocus ? Theme.borderFocus : Theme.borderSubtle
+                                    }
+                                }
+
+                                TextField {
+                                    id: customSleepInput
+                                    Layout.fillWidth: true
+                                    implicitHeight: 32
+                                    placeholderText: "Sleep: " + (dlg.controller ? dlg.controller.defaultPowerCommand("sleep", dlg.selectedTargetOs) : "")
+                                    placeholderTextColor: Theme.textMuted
+                                    color: Theme.textPrimary
+                                    font.family: Theme.monoFont
+                                    font.pixelSize: 11
+                                    selectByMouse: true
+                                    background: Rectangle {
+                                        radius: Theme.radiusSm
+                                        color: Theme.bgInput
+                                        border.width: 1
+                                        border.color: customSleepInput.activeFocus ? Theme.borderFocus : Theme.borderSubtle
+                                    }
+                                }
+
+                                TextField {
+                                    id: customRebootInput
+                                    Layout.fillWidth: true
+                                    implicitHeight: 32
+                                    placeholderText: "Reboot: " + (dlg.controller ? dlg.controller.defaultPowerCommand("reboot", dlg.selectedTargetOs) : "")
+                                    placeholderTextColor: Theme.textMuted
+                                    color: Theme.textPrimary
+                                    font.family: Theme.monoFont
+                                    font.pixelSize: 11
+                                    selectByMouse: true
+                                    background: Rectangle {
+                                        radius: Theme.radiusSm
+                                        color: Theme.bgInput
+                                        border.width: 1
+                                        border.color: customRebootInput.activeFocus ? Theme.borderFocus : Theme.borderSubtle
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Collapsible Advanced WoL & Probing Toggle
                 Rectangle {
                     Layout.fillWidth: true
                     Layout.leftMargin: 24

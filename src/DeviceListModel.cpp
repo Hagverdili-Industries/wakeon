@@ -48,6 +48,14 @@ QVariant DeviceListModel::data(const QModelIndex &index, int role) const
         return d.notes;
     case FavoriteRole:
         return d.favorite;
+    case SshEnabledRole:
+        return d.sshEnabled && !d.sshUser.isEmpty();
+    case TargetOsRole:
+        return d.targetOs;
+    case SshUserRole:
+        return d.sshUser;
+    case SshPortRole:
+        return static_cast<int>(d.sshPort);
     case StatusRole:
         return static_cast<int>(d.status);
     case StatusTextRole:
@@ -57,7 +65,9 @@ QVariant DeviceListModel::data(const QModelIndex &index, int role) const
     case IsOfflineRole:
         return d.status == DeviceStatus::Offline;
     case IsBusyRole:
-        return d.status == DeviceStatus::Checking || d.status == DeviceStatus::Waking;
+        return d.status == DeviceStatus::Checking
+            || d.status == DeviceStatus::Waking
+            || d.status == DeviceStatus::ShuttingDown;
     case LatencyMsRole:
         return d.latencyMs;
     case LastSeenTextRole:
@@ -83,6 +93,10 @@ QHash<int, QByteArray> DeviceListModel::roleNames() const
         {CategoryRole, "category"},
         {NotesRole, "notes"},
         {FavoriteRole, "favorite"},
+        {SshEnabledRole, "sshEnabled"},
+        {TargetOsRole, "targetOs"},
+        {SshUserRole, "sshUser"},
+        {SshPortRole, "sshPort"},
         {StatusRole, "status"},
         {StatusTextRole, "statusText"},
         {IsOnlineRole, "isOnline"},
@@ -120,7 +134,9 @@ int DeviceListModel::busyCount() const
 {
     int count = 0;
     for (const Device &d : m_devices) {
-        if (d.status == DeviceStatus::Checking || d.status == DeviceStatus::Waking) {
+        if (d.status == DeviceStatus::Checking
+            || d.status == DeviceStatus::Waking
+            || d.status == DeviceStatus::ShuttingDown) {
             ++count;
         }
     }

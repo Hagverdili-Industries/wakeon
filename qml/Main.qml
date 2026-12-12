@@ -396,6 +396,12 @@ ApplicationWindow {
                         onWakeClicked: function(id) {
                             AppController.wakeDevice(id)
                         }
+                        onPowerActionRequested: function(id, devName, actionType) {
+                            powerConfirmDialog.promptAction(id, devName, actionType)
+                        }
+                        onConfigureSshRequested: function(id) {
+                            deviceDialog.openForConfigureSsh(AppController.getDevice(id))
+                        }
                         onRefreshClicked: function(id) {
                             AppController.refreshDevice(id)
                         }
@@ -448,6 +454,13 @@ ApplicationWindow {
         id: deleteConfirmDialog
         onConfirmed: function(id) {
             AppController.removeDevice(id)
+        }
+    }
+
+    PowerConfirmDialog {
+        id: powerConfirmDialog
+        onConfirmed: function(id, actionType) {
+            AppController.triggerPowerAction(id, actionType)
         }
     }
 

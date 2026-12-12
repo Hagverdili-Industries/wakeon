@@ -46,7 +46,8 @@ if [[ "$INSTALL_DEPS" -eq 1 ]]; then
         sudo DEBIAN_FRONTEND=noninteractive apt-get install -y \
             cmake ninja-build python3 python3-venv python3-pip 7zip zip \
             g++-mingw-w64-x86-64-posix gcc-mingw-w64-x86-64-posix binutils-mingw-w64-x86-64 \
-            libz-mingw-w64-dev
+            libz-mingw-w64-dev \
+            libgl1 libxkbcommon0 libdbus-1-3 libfontconfig1 libglib2.0-0
     else
         echo "Error: --install-deps currently automates apt-get (Debian/Ubuntu)." >&2
         echo "Please install: cmake ninja python3 mingw-w64 (x86_64 posix) mingw64-zlib 7zip" >&2

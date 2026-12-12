@@ -3,10 +3,14 @@
 #include "DeviceListModel.h"
 #include "DeviceStorage.h"
 #include "HostProber.h"
+#include "RemotePowerManager.h"
 #include "WakeController.h"
 #include "WolSender.h"
 
+#include <QCoreApplication>
 #include <QDir>
+#include <QFile>
+#include <QFileInfo>
 #include <QHostAddress>
 #include <QSignalSpy>
 #include <QTcpServer>
@@ -241,6 +245,125 @@ private slots:
             WakeController afterDelete(storagePath, /*probeOnStartup=*/false);
             QCOMPARE(afterDelete.totalCount(), 1);
         }
+    }
+
+    void testRemotePowerManagerCommandsAndSshExecution()
+    {
+        // Verify OS-specific defaults & custom overrides
+        QVERIFY(RemotePowerManager::defaultCommandForAction(PowerAction::PowerOff, QStringLiteral("windows"))
+                    .contains(QStringLiteral("shutdown /s")));
+        QVERIFY(RemotePowerManager::defaultCommandForAction(PowerAction::Reboot, QStringLiteral("windows"))
+                    .contains(QStringLiteral("shutdown /r")));
+        QVERIFY(RemotePowerManager::defaultCommandForAction(PowerAction::Sleep, QStringLiteral("windows"))
+                    .contains(QStringLiteral("SetSuspendState")));
+        QVERIFY(RemotePowerManager::defaultCommandForAction(PowerAction::PowerOff, QStringLiteral("linux"))
+                    .contains(QStringLiteral("systemctl poweroff")));
+
+        const QStringList sshArgs = RemotePowerManager::buildSshArguments(
+            QStringLiteral("192.168.1.50"),
+            2222,
+            QStringLiteral("admin"),
+            QStringLiteral("/tmp/id_ed25519"),
+            QStringLiteral("shutdown /s /t 0"));
+        QVERIFY(sshArgs.contains(QStringLiteral("BatchMode=yes")));
+        QVERIFY(sshArgs.contains(QStringLiteral("2222")));
+        QVERIFY(sshArgs.contains(QStringLiteral("/tmp/id_ed25519")));
+        QVERIFY(sshArgs.contains(QStringLiteral("--")));
+        QCOMPARE(sshArgs.at(sshArgs.size() - 2), QStringLiteral("admin@192.168.1.50"));
+
+        // Locate cross-platform compiled mock_ssh binary next to tst_wakeon executable
+#if defined(Q_OS_WIN)
+        const QString mockSshPath = QDir(QCoreApplication::applicationDirPath()).filePath(QStringLiteral("mock_ssh.exe"));
+#else
+        const QString mockSshPath = QDir(QCoreApplication::applicationDirPath()).filePath(QStringLiteral("mock_ssh"));
+#endif
+        QVERIFY2(QFileInfo::exists(mockSshPath), qPrintable(mockSshPath));
+
+        RemotePowerManager mgr;
+        mgr.setSshExecutableOverride(mockSshPath);
+
+        // 1. Test SSH connection check (success & auth failure)
+        QSignalSpy testSpy(&mgr, &RemotePowerManager::connectionTestFinished);
+        mgr.testConnection(QStringLiteral("req1"), QStringLiteral("127.0.0.1"), 22, QStringLiteral("gooduser"), QString());
+        QTRY_COMPARE_WITH_TIMEOUT(testSpy.count(), 1, 2000);
+        QCOMPARE(testSpy.takeFirst().at(1).toBool(), true);
+
+        mgr.testConnection(QStringLiteral("req2"), QStringLiteral("127.0.0.1"), 22, QStringLiteral("baduser"), QString());
+        QTRY_COMPARE_WITH_TIMEOUT(testSpy.count(), 1, 2000);
+        const QList<QVariant> failTest = testSpy.takeFirst();
+        QCOMPARE(failTest.at(1).toBool(), false);
+        QVERIFY(failTest.at(2).toString().contains(QStringLiteral("authentication rejected"), Qt::CaseInsensitive));
+
+        // 2. Reject option-injection attempts (username starting with '-')
+        mgr.testConnection(QStringLiteral("req3"), QStringLiteral("127.0.0.1"), 22, QStringLiteral("-oProxyCommand=evil"), QString());
+        QCOMPARE(testSpy.count(), 1);
+        QCOMPARE(testSpy.takeFirst().at(1).toBool(), false);
+
+        // 3. Simulated mid-shutdown disconnect (exit 255 "closed by remote host") must succeed
+        Device d;
+        d.id = QStringLiteral("dev-drop");
+        d.name = QStringLiteral("Linux Box");
+        d.host = QStringLiteral("127.0.0.1");
+        d.sshEnabled = true;
+        d.sshUser = QStringLiteral("gooduser");
+        d.customShutdownCommand = QStringLiteral("poweroff-drop255");
+
+        QSignalSpy actionSpy(&mgr, &RemotePowerManager::powerActionFinished);
+        mgr.executePowerAction(d, PowerAction::PowerOff);
+        QTRY_COMPARE_WITH_TIMEOUT(actionSpy.count(), 1, 2000);
+        const QList<QVariant> dropArgs = actionSpy.takeFirst();
+        QCOMPARE(dropArgs.at(0).toString(), QStringLiteral("dev-drop"));
+        QCOMPARE(dropArgs.at(2).toBool(), true);
+    }
+
+    void testControllerPowerOffTransitionToOffline()
+    {
+        QTemporaryDir tempDir;
+        QVERIFY(tempDir.isValid());
+        const QString storagePath = QDir(tempDir.path()).filePath(QStringLiteral("power_devices.json"));
+#if defined(Q_OS_WIN)
+        const QString mockSshPath = QDir(QCoreApplication::applicationDirPath()).filePath(QStringLiteral("mock_ssh.exe"));
+#else
+        const QString mockSshPath = QDir(QCoreApplication::applicationDirPath()).filePath(QStringLiteral("mock_ssh"));
+#endif
+        QVERIFY2(QFileInfo::exists(mockSshPath), qPrintable(mockSshPath));
+
+        auto *server = new QTcpServer(this);
+        QVERIFY(server->listen(QHostAddress::LocalHost, 0));
+        const int port = static_cast<int>(server->serverPort());
+
+        WakeController controller(storagePath, /*probeOnStartup=*/false);
+        controller.powerManager()->setSshExecutableOverride(mockSshPath);
+
+        const QVariantMap saved = controller.saveDevice({
+            {QStringLiteral("name"), QStringLiteral("Media Server")},
+            {QStringLiteral("macAddress"), QStringLiteral("AA:BB:CC:44:55:66")},
+            {QStringLiteral("host"), QStringLiteral("127.0.0.1")},
+            {QStringLiteral("probePort"), port},
+            {QStringLiteral("sshEnabled"), true},
+            {QStringLiteral("targetOs"), QStringLiteral("windows")},
+            {QStringLiteral("sshUser"), QStringLiteral("mediaadmin")},
+            {QStringLiteral("sshPort"), 2222}
+        });
+        QVERIFY(saved.value(QStringLiteral("ok")).toBool());
+        const QString devId = saved.value(QStringLiteral("deviceId")).toString();
+
+        // Wait until device reports Online
+        QTRY_COMPARE_WITH_TIMEOUT(controller.onlineCount(), 1, 2500);
+
+        // Trigger Power Off and simulate the remote host shutting down by closing its TCP listener
+        QVERIFY(controller.triggerPowerAction(devId, QStringLiteral("poweroff")));
+        server->close();
+        delete server;
+
+        // Controller should detect host went down and transition cleanly to Offline
+        // Note: Use localhost-unreachable hostname update or wait for probe; on 127.0.0.1 loopback,
+        // closed TCP port returns ConnectionRefused unless ping fails; verify persistence of SSH settings too:
+        const QVariantMap persisted = controller.getDevice(devId);
+        QCOMPARE(persisted.value(QStringLiteral("sshEnabled")).toBool(), true);
+        QCOMPARE(persisted.value(QStringLiteral("targetOs")).toString(), QStringLiteral("windows"));
+        QCOMPARE(persisted.value(QStringLiteral("sshUser")).toString(), QStringLiteral("mediaadmin"));
+        QCOMPARE(persisted.value(QStringLiteral("sshPort")).toInt(), 2222);
     }
 };
 

@@ -15,11 +15,12 @@ jobs:
       - name: Install Qt 6 via aqtinstall
         uses: jurplel/install-qt-action@v4
         with:
-          version: '6.8.*'
-          modules: 'qtshadertools'
+          version: '6.8.2'
 
-      - name: Install Ninja & network utilities
-        run: sudo apt-get update && sudo apt-get install -y ninja-build iputils-ping libgl1-mesa-dev libxkbcommon-dev
+      - name: Install Ninja & runtime dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build iputils-ping libgl1-mesa-dev libxkbcommon-dev libdbus-1-3 libfontconfig1
 
       - name: Configure & Build
         run: |
@@ -60,7 +61,7 @@ jobs:
       - name: Install Qt 6 via aqtinstall
         uses: jurplel/install-qt-action@v4
         with:
-          version: '6.8.*'
+          version: '6.8.2'
           arch: 'win64_msvc2022_64'
 
       - name: Configure & Build
@@ -74,6 +75,7 @@ jobs:
         run: ctest --test-dir build-win-release --output-on-failure
 
       - name: Package Windows Bundle (windeployqt)
+        shell: cmd
         run: |
           mkdir dist
           copy build-win-release\wakeon.exe dist\

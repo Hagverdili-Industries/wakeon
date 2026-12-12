@@ -18,6 +18,17 @@ QJsonObject Device::toJson() const
     obj[QStringLiteral("category")] = category;
     obj[QStringLiteral("notes")] = notes;
     obj[QStringLiteral("favorite")] = favorite;
+
+    // Remote Power (SSH) settings
+    obj[QStringLiteral("sshEnabled")] = sshEnabled;
+    obj[QStringLiteral("targetOs")] = targetOs;
+    obj[QStringLiteral("sshUser")] = sshUser;
+    obj[QStringLiteral("sshPort")] = static_cast<int>(sshPort);
+    obj[QStringLiteral("sshKeyPath")] = sshKeyPath;
+    obj[QStringLiteral("customShutdownCommand")] = customShutdownCommand;
+    obj[QStringLiteral("customSleepCommand")] = customSleepCommand;
+    obj[QStringLiteral("customRebootCommand")] = customRebootCommand;
+
     if (lastSeen.isValid()) {
         obj[QStringLiteral("lastSeen")] = lastSeen.toUTC().toString(Qt::ISODate);
     }
@@ -55,6 +66,18 @@ Device Device::fromJson(const QJsonObject &obj)
     d.notes = obj.value(QStringLiteral("notes")).toString().trimmed();
     d.favorite = obj.value(QStringLiteral("favorite")).toBool(false);
 
+    // Remote Power (SSH) settings
+    d.sshEnabled = obj.value(QStringLiteral("sshEnabled")).toBool(false);
+    const QString os = obj.value(QStringLiteral("targetOs")).toString().trimmed().toLower();
+    d.targetOs = (os == QStringLiteral("windows")) ? QStringLiteral("windows") : QStringLiteral("linux");
+    d.sshUser = obj.value(QStringLiteral("sshUser")).toString().trimmed();
+    const int sshPortVal = obj.value(QStringLiteral("sshPort")).toInt(22);
+    d.sshPort = (sshPortVal > 0 && sshPortVal <= 65535) ? static_cast<quint16>(sshPortVal) : 22;
+    d.sshKeyPath = obj.value(QStringLiteral("sshKeyPath")).toString().trimmed();
+    d.customShutdownCommand = obj.value(QStringLiteral("customShutdownCommand")).toString().trimmed();
+    d.customSleepCommand = obj.value(QStringLiteral("customSleepCommand")).toString().trimmed();
+    d.customRebootCommand = obj.value(QStringLiteral("customRebootCommand")).toString().trimmed();
+
     const QString lastSeenStr = obj.value(QStringLiteral("lastSeen")).toString();
     if (!lastSeenStr.isEmpty()) {
         d.lastSeen = QDateTime::fromString(lastSeenStr, Qt::ISODate).toLocalTime();
@@ -79,6 +102,8 @@ QString Device::statusToString(DeviceStatus status)
         return QStringLiteral("Checking");
     case DeviceStatus::Waking:
         return QStringLiteral("Waking");
+    case DeviceStatus::ShuttingDown:
+        return QStringLiteral("Stopping");
     case DeviceStatus::Unknown:
     default:
         return QStringLiteral("Unknown");

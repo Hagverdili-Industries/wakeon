@@ -1,6 +1,11 @@
+add_executable(mock_ssh
+    mock_ssh.cpp
+)
+
 qt_add_executable(tst_wakeon
     tst_wakeon.cpp
 )
+add_dependencies(tst_wakeon mock_ssh)
 
 target_link_libraries(tst_wakeon PRIVATE
     wakeon_core

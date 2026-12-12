@@ -35,6 +35,8 @@ qt_add_library(wakeon_core STATIC
     src/WolSender.cpp
     src/HostProber.h
     src/HostProber.cpp
+    src/RemotePowerManager.h
+    src/RemotePowerManager.cpp
     src/ArpScanner.h
     src/ArpScanner.cpp
     src/DeviceListModel.h
@@ -82,6 +84,7 @@ qt_add_qml_module(wakeon_ui
         qml/components/DeviceCard.qml
         qml/components/DeviceDialog.qml
         qml/components/DeleteConfirmDialog.qml
+        qml/components/PowerConfirmDialog.qml
         qml/components/SettingsDialog.qml
         qml/components/ToastBanner.qml
         qml/components/EmptyState.qml
