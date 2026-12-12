@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0F172A"/>
+      <stop offset="100%" stop-color="#1E293B"/>
+    </linearGradient>
+    <linearGradient id="accent" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#38BDF8"/>
+      <stop offset="100%" stop-color="#10B981"/>
+    </linearGradient>
+  </defs>
+  <rect x="8" y="8" width="112" height="112" rx="28" fill="url(#bg)" stroke="#334155" stroke-width="3"/>
+  <!-- Signal arcs -->
+  <path d="M 38 38 A 42 42 0 0 1 90 38" fill="none" stroke="#38BDF8" stroke-width="5" stroke-linecap="round" opacity="0.55"/>
+  <path d="M 46 47 A 28 28 0 0 1 82 47" fill="none" stroke="#38BDF8" stroke-width="5" stroke-linecap="round" opacity="0.85"/>
+  <!-- Power ring -->
+  <path d="M 47 58 A 24 24 0 1 0 81 58" fill="none" stroke="url(#accent)" stroke-width="8" stroke-linecap="round"/>
+  <!-- Power stem -->
+  <line x1="64" y1="48" x2="64" y2="71" stroke="#10B981" stroke-width="8" stroke-linecap="round"/>
+</svg>

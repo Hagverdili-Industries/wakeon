@@ -1,0 +1,80 @@
+name: Cross-Platform Build & Tests
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+
+jobs:
+  linux:
+    name: Linux (Qt 6 / GCC / Ninja)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Qt 6 via aqtinstall
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: '6.8.*'
+          modules: 'qtshadertools'
+
+      - name: Install Ninja & network utilities
+        run: sudo apt-get update && sudo apt-get install -y ninja-build iputils-ping libgl1-mesa-dev libxkbcommon-dev
+
+      - name: Configure & Build
+        run: |
+          cmake --preset linux-release
+          cmake --build --preset linux-release
+
+      - name: Run Tests
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: ctest --test-dir build-release --output-on-failure
+
+  linux-cross-windows:
+    name: Cross-Compile Windows Single-EXE on Linux (MinGW-w64)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cross-Compile & Bundle Windows Single-EXE
+        run: ./scripts/build-windows.sh --install-deps
+
+      - name: Upload Windows Portable Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: WakeOn-Windows-x64
+          path: |
+            dist/WakeOn.exe
+            dist/WakeOn-Windows-x64.zip
+
+  windows:
+    name: Windows (Qt 6 / MSVC / Ninja)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup MSVC Developer Command Prompt
+        uses: ilammy/msvc-dev-cmd@v1
+
+      - name: Install Qt 6 via aqtinstall
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: '6.8.*'
+          arch: 'win64_msvc2022_64'
+
+      - name: Configure & Build
+        run: |
+          cmake --preset windows-release
+          cmake --build --preset windows-release
+
+      - name: Run Tests
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: ctest --test-dir build-win-release --output-on-failure
+
+      - name: Package Windows Bundle (windeployqt)
+        run: |
+          mkdir dist
+          copy build-win-release\wakeon.exe dist\
+          windeployqt --qmldir qml --release dist\wakeon.exe

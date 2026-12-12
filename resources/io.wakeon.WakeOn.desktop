@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=WakeOn
+GenericName=Wake-on-LAN Manager
+Comment=Wake remote computers and monitor their online status
+Exec=wakeon
+Icon=wakeon
+Terminal=false
+Categories=Network;Utility;
+Keywords=WOL;Wake-on-LAN;Network;Power;Magic Packet;
+StartupWMClass=wakeon

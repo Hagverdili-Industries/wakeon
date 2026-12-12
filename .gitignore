@@ -1,0 +1,69 @@
+# Build & packaging outputs
+/build/
+/build-*/
+/out/
+/dist/
+/.qt-mingw/
+
+# CMake & clangd generated files
+CMakeUserPresets.json
+CMakeCache.txt
+CMakeFiles/
+cmake_install.cmake
+CTestTestfile.cmake
+Testing/
+Makefile
+build.ninja
+.ninja_deps
+.ninja_log
+compile_commands.json
+.cache/
+
+# Compiled binaries & objects
+*.o
+*.obj
+*.res
+*.a
+*.lib
+*.so
+*.dylib
+*.dll
+*.exe
+*.pdb
+*.ilk
+
+# Qt / Qt Creator / QML tooling
+CMakeLists.txt.user*
+*.pro.user*
+*.qmlc
+*.jsc
+.qmlls.ini
+.qtc_clangd/
+
+# Python / build helper caches
+__pycache__/
+*.py[cod]
+.venv/
+aqtinstall.log
+*.log
+
+# Prevent accidental commits of exported device lists, keys, or secrets
+devices.json
+.env
+.env.*
+*.pem
+*.key
+*.ppk
+id_rsa*
+id_ed25519*
+id_ecdsa*
+
+# Editor & OS files
+.vscode/*
+!.vscode/extensions.json
+.idea/
+*~
+*.swp
+.DS_Store
+Thumbs.db
+Desktop.ini
